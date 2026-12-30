@@ -1,0 +1,14 @@
+*
+!*/
+!.gitignore
+!README.md
+!skills/claude-mihomo-guard/SKILL.md
+!skills/claude-mihomo-guard/agents/openai.yaml
+!skills/claude-mihomo-guard/assets/claude-guard.js
+!skills/claude-mihomo-guard/scripts/build.py
+!skills/claude-mihomo-guard/scripts/relay.py
+!skills/claude-mihomo-guard/scripts/firewall.sh
+!skills/claude-mihomo-guard/references/setup.md
+!tests/check.cjs
+!tests/loopback.py
+!tests/guard.py

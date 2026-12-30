@@ -1,6 +1,6 @@
 // Clash Verge Rev • Edit this local copy only. Empty target blocks Claude.
 // Use one existing fixed proxy name, or a verified loopback HTTP CONNECT relay.
-const options = { target: "", anonymous: false, geo: false };
+const options = { target: "", guardPort: 0, anonymous: false, geo: false };
 
 function main(config) {
   const rules = config.rules;
@@ -10,13 +10,22 @@ function main(config) {
     throw Error("Use rule mode in a separate candidate profile");
   if (config["find-process-mode"] === "off") throw Error("Process lookup disabled");
 
-  const name = options.target;
+  const guarded = options.guardPort !== undefined && options.guardPort !== 0;
+  const name = guarded ? "ClaudeGuard" : options.target;
+  const validPort = Number.isInteger(options.guardPort) && options.guardPort >= 1024 && options.guardPort <= 65535;
+  if (guarded && validPort && !(config.proxies || []).some(p => p.name === name)) {
+    config.proxies = (config.proxies || []).concat([{
+      name, type:"http", server:"127.0.0.1", port:options.guardPort
+    }]);
+  }
   const matches = (config.proxies || []).filter(p => p.name === name);
   const proxy = matches.length === 1 && matches[0];
   const conflict = (config["proxy-groups"] || []).some(g => g.name === name);
   const relay = proxy && proxy.type === "http" && proxy.server === "127.0.0.1";
   const fixed = proxy && ["ss","trojan","vmess","vless","hysteria2","tuic","anytls"].includes(proxy.type);
-  const safe = (relay || fixed) && !conflict && !proxy["dialer-proxy"] &&
+  const pinned = !guarded || (validPort && relay && proxy.port === options.guardPort &&
+    Object.keys(proxy).every(k => ["name","type","server","port"].includes(k)));
+  const safe = pinned && (relay || fixed) && !conflict && !proxy["dialer-proxy"] &&
     typeof name === "string" && name.trim() === name && name.length &&
     !/[,\r\n]/.test(name) && !/^(direct|reject.*|pass|global|compatible)$/i.test(name);
   const target = safe ? name : "REJECT";

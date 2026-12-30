@@ -44,5 +44,14 @@ if (process.argv[2] === "fixture") {
   assert.throws(()=>run({...make(),rules:["MATCH,DIRECT"]},opts),/order/);
   assert.throws(()=>run({...make(),mode:"global"}),/rule mode/);
   assert.throws(()=>run({...make(),"find-process-mode":"off"}),/disabled/);
+  const locked = {guardPort:18128,target:"Guard"};
+  const guarded = run(make(),locked);
+  assert(guarded.rules[0].endsWith(",ClaudeGuard"));
+  assert.equal(run(guarded,locked).proxies.length,2);
+  for (const bad of [{type:"ss"},{server:"proxy.test"},{port:18127},{"dialer-proxy":"DIRECT"}]) {
+    const clash = {...make(),proxies:[{...relay,name:"ClaudeGuard",port:18128,...bad}]};
+    assert(run(clash,locked).rules[0].endsWith(",REJECT"));
+  }
+  assert(run(make(),{guardPort:99999}).rules[0].endsWith(",REJECT"));
   console.log("OK: process, domain, fallback, relay, fixed proxy, preservation, idempotence");
 }
