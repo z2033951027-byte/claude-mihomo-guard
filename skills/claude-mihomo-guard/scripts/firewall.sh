@@ -6,6 +6,12 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
 base=/Library/PrivilegedHelperTools/local.claude.mihomo.guard
 anchor=com.apple/000.local.claude.guard
 token=/var/run/local.claude.mihomo.guard.token
+receipt=/var/run/local.claude.mihomo.guard.verified
+report() {
+    /usr/bin/openssl dgst -sha256 "$base/rules.pf" | awk '{print $NF}' > "$receipt.next"
+    chmod 644 "$receipt.next"
+    mv "$receipt.next" "$receipt"
+}
 pf() { /sbin/pfctl -a "$anchor" "$@"; }
 enabled() { /sbin/pfctl -s info | grep -q 'Status: Enabled'; }
 attached() { /sbin/pfctl -sr | grep -Fq 'anchor "com.apple/*"'; }
@@ -44,15 +50,17 @@ case "${1:-status}" in
     on|maintain)
         if [ "$1" = maintain ]; then
             [ ! -f "$base/disabled" ] || exit 0
-            if verify; then exit 0; fi
+            if verify; then report; exit 0; fi
         fi
         attached || exit 1
         pf -nf "$base/rules.pf"
         pf -f "$base/rules.pf"
         acquire
         verify || exit 1
-        if [ -f "$base/disabled" ]; then unlink "$base/disabled"; fi ;;
+        if [ -f "$base/disabled" ]; then unlink "$base/disabled"; fi
+        report ;;
     off)
+        if [ -f "$receipt" ]; then unlink "$receipt"; fi
         touch "$base/disabled"
         pf -F rules
         pf -F Tables

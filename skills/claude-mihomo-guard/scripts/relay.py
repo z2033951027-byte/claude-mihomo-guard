@@ -46,7 +46,86 @@ async def pipe(reader, writer):
         await writer.drain()
 
 
+# Each request opens a fresh tunnel. DNS and the exit check never resolve
+# a hostname on the Mac. Preserve the original hostname for TLS verification.
+RESOLVERS = (("cloudflare-dns.com","1.1.1.1","/dns-query"),
+             ("dns.google","8.8.8.8","/resolve"))
+
+
+class ViaGate(http.client.HTTPConnection):
+    def __init__(self, port, auth, host, address):
+        super().__init__(LOOP,port,timeout=4)
+        self.tls_host = host
+        self.set_tunnel(address,443,{"Proxy-Authorization":"Basic "+auth.decode()})
+
+    def connect(self):
+        super().connect()
+        self.sock = ssl.create_default_context().wrap_socket(self.sock,server_hostname=self.tls_host)
+
+
+def fetch(port, auth, host, address, path, limit, accept):
+    request = ViaGate(port,auth,host,address)
+    try:
+        request.request("GET",path,headers={"Host":host,"Accept":accept,
+                                            "Connection":"close","Cache-Control":"no-cache"})
+        response = request.getresponse()
+        body = response.read(limit+1)
+        if response.status != 200 or len(body)>limit:
+            raise ValueError()
+        return body
+    finally:
+        request.close()
+
+
+def answer(data, host):
+    def norm(s):
+        if not isinstance(s,str):
+            raise ValueError()
+        return s.lower().rstrip(".")
+    q = data.get("Question",[]) if isinstance(data,dict) else []
+    if (not isinstance(q,list) or len(q)!=1 or not isinstance(q[0],dict) or
+        data.get("Status")!=0 or data.get("TC") is not False or
+        q[0].get("type")!=1 or norm(q[0].get("name"))!=host):
+        raise ValueError()
+    owner = host
+    records = data.get("Answer",[])
+    if not isinstance(records,list) or not all(isinstance(r,dict) for r in records):
+        raise ValueError()
+    for _ in range(10):
+        matches = [r for r in records if norm(r.get("name"))==owner]
+        aliases = [norm(r.get("data")) for r in matches if r.get("type")==5]
+        ips = [ipaddress.IPv4Address(r.get("data")) for r in matches if r.get("type")==1]
+        if len(aliases)==1 and not ips:
+            owner = aliases[0]
+            continue
+        if ips and not aliases and all(x.is_global and not x.is_multicast for x in ips):
+            return str(ips[0])
+        break
+    raise ValueError()
+
+
+def resolve(port, auth, host):
+    host = host.lower()
+    authority(b"CONNECT "+host.encode("ascii")+b":443 HTTP/1.1")
+    try:
+        return str(ipaddress.IPv4Address(host))
+    except ValueError:
+        pass
+    for name,address,path in RESOLVERS:
+        try:
+            body = fetch(port,auth,name,address,path+"?name="+host+"&type=A",
+                         65535,"application/dns-json")
+            return answer(json.loads(body),host)
+        except (OSError,ValueError,TypeError,http.client.HTTPException):
+            continue
+    raise ValueError("Encrypted DNS unavailable")
+
+
 def probe(port, auth, policy):
+    if policy.get("doh"):
+        host = policy["host"]
+        body = fetch(port,auth,host,resolve(port,auth,host),policy["path"],128,"text/plain")
+        return ipaddress.ip_address(body.decode("ascii").strip())==ipaddress.ip_address(policy["ip"])
     # HTTPSConnection.set_tunnel connects only to the loopback proxy. TLS
     # hostname and certificate validation apply to the configured check host.
     connection = http.client.HTTPSConnection(LOOP, port, timeout=6, context=ssl.create_default_context())
@@ -87,9 +166,21 @@ async def handle(reader, client, port, auth, check):
     established = False
     try:
         raw = await asyncio.wait_for(reader.readuntil(END), 8)
+        strict = check.args[2].get("doh") is True
+        if strict and raw == b"GUARD-CHECK"+END:
+            if await check.allowed():
+                client.write(b"READY"+END)
+                await client.drain()
+            return
         dest = authority(raw)
         if not await check.allowed():
             raise ValueError()
+        if strict:
+            host = dest[:-4].decode("ascii")
+            address = await asyncio.wait_for(asyncio.to_thread(resolve,port,auth,host),9)
+            dest = address.encode("ascii")+b":443"
+            if not await check.allowed():
+                raise ValueError()
         remote, upstream = await asyncio.wait_for(
             asyncio.open_connection(LOOP, port, limit=8192), 3)
         upstream.write(b"CONNECT " + dest + b" HTTP/1.1\r\nHost: " + dest +

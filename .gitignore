@@ -12,3 +12,6 @@
 !tests/check.cjs
 !tests/loopback.py
 !tests/guard.py
+!skills/claude-mihomo-guard/scripts/launch.py
+!skills/claude-mihomo-guard/references/full.md
+!tests/full.py

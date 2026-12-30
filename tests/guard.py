@@ -36,7 +36,7 @@ def listener():
 
 def connect(line):
     c = socket.create_connection(("127.0.0.1",port), 2)
-    c.settimeout(5)
+    c.settimeout(15)
     c.sendall(line + b" HTTP/1.1\r\nHost: ignore.test\r\nProxy-Authorization: Basic bogus\r\n\r\n")
     return c
 
@@ -52,6 +52,7 @@ def wait_for(p):
     raise AssertionError("core did not start")
 
 
+full = "--full" in sys.argv[2:]
 box = ['sandbox-exec','-p','(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(deny mach-lookup (global-name "com.apple.mDNSResponder"))']
 for case in ["0.0.0.0/0","::/0","10.0.0.0/8","160.79.104.0/21","2607:6bc0::/32","bad"]:
     invalid(build.networks,[case])
@@ -78,7 +79,7 @@ with tempfile.TemporaryDirectory() as td, listener() as upstream:
             "--core",sys.argv[1],"--listen",str(port),"--inner",str(inner),"--out"]
     sp.run(args+[str(t/"strict")],check=True)
     assert "pass out" not in (t/"strict/rules.pf").read_text()
-    sp.run(args+[str(d),"--cn",str(t/"cn"),"--voice-uid","5001","--tun","utun9"],check=True)
+    sp.run(args+[str(d),"--cn",str(t/"cn"),"--voice-uid","5001","--tun","utun9"] + (["--full","--voice-port","19288"] if full else []),check=True)
     assert (d/"rules.pf").read_text().count("user 5001")==1
     assert d.stat().st_mode & 0o077 == 0
     for pl in d.glob("*.plist"):
@@ -101,16 +102,28 @@ with tempfile.TemporaryDirectory() as td, listener() as upstream:
             assert not await relay.ExitCheck(inner,b"test",policy).allowed()
     asyncio.run(check_exit())
     # A private, one-day TLS fixture, trusted only by the child process.
-    (t/"tls.cnf").write_text("[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=DNS:check.test\n")
+    (t/"tls.cnf").write_text("[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=DNS:check.test,DNS:cloudflare-dns.com,DNS:dns.google\n")
     sp.run(["/usr/bin/openssl","req","-new","-x509","-nodes","-newkey","rsa:2048",
             "-subj","/CN=check.test","-config",str(t/"tls.cnf"),"-days","1",
             "-keyout",str(t/"key"),"-out",str(t/"cert")],check=True,stderr=sp.PIPE)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(t/"cert", t/"key")
-    def reply_to_probe(body):
+    def dns(host):
+        body = json.dumps(dict(Status=0, TC=False, Question=[dict(name=host,type=1)],
+                               Answer=[dict(name=host,type=1,data="8.8.4.4")])).encode()
         with upstream.accept()[0] as mock:
             mock.settimeout(4)
-            assert b"CONNECT check.test:443" in mock.recv(4096)
+            assert b"CONNECT 1.1.1.1:443" in mock.recv(4096)
+            mock.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+            with ctx.wrap_socket(mock,server_side=True) as tls:
+                assert b"GET /dns-query?name="+host.encode()+b"&type=A " in tls.recv(4096)
+                tls.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"%len(body)+body)
+    def reply_to_probe(body):
+        if full:
+            dns("check.test")
+        with upstream.accept()[0] as mock:
+            mock.settimeout(4)
+            assert (b"CONNECT 8.8.4.4:443" if full else b"CONNECT check.test:443") in mock.recv(4096)
             mock.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
             with ctx.wrap_socket(mock,server_side=True) as tls:
                 assert b"GET /ip " in tls.recv(4096)
@@ -132,10 +145,12 @@ with tempfile.TemporaryDirectory() as td, listener() as upstream:
         time.sleep(3.1)
         with connect(b"CONNECT app.test:443") as c:
             reply_to_probe(b"8.8.4.4")
+            if full:
+                dns("app.test")
             mock = upstream.accept()[0]
             mock.settimeout(3)
             header = mock.recv(4096)
-            assert b"CONNECT app.test:443" in header and b"bogus" not in header
+            assert (b"CONNECT 8.8.4.4:443" if full else b"CONNECT app.test:443") in header and b"bogus" not in header
             mock.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
             assert b"200" in c.recv(1024)
             c.sendall(b"ping")
@@ -143,6 +158,10 @@ with tempfile.TemporaryDirectory() as td, listener() as upstream:
             mock.sendall(b"pong")
             assert c.recv(4)==b"pong"
         mock.close()
+        if full:
+            with socket.create_connection(("127.0.0.1",port),2) as probe:
+                probe.sendall(b"GUARD-CHECK"+relay.END)
+                assert probe.recv(64)==b"READY"+relay.END
         upstream.close()
         with connect(b"CONNECT app.test:443") as c:
             # Mihomo can acknowledge CONNECT before dialing the pinned server.
@@ -203,12 +222,15 @@ mockpf() {
     switch("pilot")
     switch("pilot",False)
     switch("on")
+    receipt = root/(build.LABEL+".verified")
+    assert len(receipt.read_text().strip())==64
     switch("status")
     (root/"live").write_text("")
     switch("status",False)
     switch("maintain")
     switch("status")
     switch("off")
+    assert not receipt.exists()
     switch("maintain")
     switch("status",False)
     assert not (root/"active").exists()

@@ -89,6 +89,12 @@ def job(label, args, **kwargs):
 
 def build(a):
     os.umask(0o077)
+    require(not a.full or a.tun)
+    if a.full:
+        require(bool(a.voice_uid) == bool(a.voice_port))
+    if a.voice_port is not None:
+        require(a.voice_uid != os.getuid())
+        require(a.full and 1024 <= a.voice_port <= 65535 and a.voice_port not in (a.inner,a.listen))
     require(a.node.stat().st_mode & 0o077 == 0 and a.node.is_file())
     target = node(json.loads(a.node.read_text()))
     policy = json.loads(a.verify.read_text())
@@ -112,6 +118,16 @@ def build(a):
     cfg = core_config(target, a.inner)
     # Keep the on-disk template unusable without the runtime credential.
     cfg["authentication"] = ["gate:" + os.urandom(32).hex()]
+    if a.full:
+        policy["doh"] = True
+        template = (HERE.parent/"assets/claude-guard.js").read_text()
+        options = dict(target="",guardPort=a.listen,anonymous=True,geo=True,full=True,device=a.tun,voicePort=a.voice_port or 0)
+        js, changes = re.subn(r"^const options = .*?;$","const options = "+json.dumps(options)+";",
+                              template,flags=re.M)
+        require(changes == 1)
+        (folder/"full.js").write_text(js)
+        (folder/"settings.json").write_text(json.dumps(dict(tun=a.tun,port=a.listen,voice=a.voice_port,voice_uid=a.voice_uid)))
+        shutil.copyfile(HERE/"launch.py",folder/"launch.py")
     (folder/"exit.json").write_text(json.dumps(policy))
     (folder/"core.json").write_text(json.dumps(cfg))
     (folder/"proxy.json").write_text(json.dumps(dict(name="ClaudeGuard",type="http",
@@ -131,8 +147,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for key in ("node","out","core","verify"):
         p.add_argument("--"+key, required=True, type=Path)
+    p.add_argument("--full", action="store_true")
     p.add_argument("--cn", type=Path)
     p.add_argument("--tun", default="")
+    p.add_argument("--voice-port", type=int)
     p.add_argument("--voice-uid", type=int)
     p.add_argument("--listen", type=int, default=18128)
     p.add_argument("--inner", type=int, default=18129)

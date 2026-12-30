@@ -1,11 +1,15 @@
 ---
 name: claude-mihomo-guard
-description: 为 macOS 上的 Claude Desktop、Claude Code、双账号辅助进程及 Claude 网页配置或审计 Clash Verge Rev 和 Mihomo 规则模式。适用于按进程和域名分流、验证代理失效、保留国内直连与微信 UDP。包含独立单节点守卫、macOS PF 整机网页断网保护、开关及回退。无需此技能处理账号切换或购买节点。
+description: 为 macOS 上的 Claude Desktop、Claude Code、双账号辅助进程及 Claude 网页配置或审计 Clash Verge Rev 和 Mihomo 规则模式。适用于按进程和域名分流、验证代理失效、保留国内直连与微信 UDP。支持十项保护、Duet、LuLu、双账号启动检查、加密 DNS、独立单节点守卫、macOS PF 整机网页断网保护、开关及回退。无需此技能处理账号切换或购买节点。
 ---
 
 # Claude 分流守卫
 
 先只读检查。把生成候选、离线验证、正式应用分开。用户只问状态时只报告证据。
+
+## 完整模式
+
+用户要求十项保护、Duet、双账号启动检查或多层防护时，先读[完整部署与逐项验收](references/full.md)及[安装与回退](references/setup.md)。用 scripts/build.py --full 生成仓库外候选。只用生成的 full.js 接入主内核。按表逐项报告通过、失败、未验和不适用。缺少 LuLu、PF 检查记录、加密解析、分类库或控制接口时停止完整部署，不要自动降级。确认微信专用转发器、匿名兜底影响和 UDP 范围。检查前征得出口检测授权，启动和变更防火墙需另获同意。未经同意不运行 --launch，不退出其他实例。
 
 ## 识别现有环境
 
@@ -13,7 +17,7 @@ description: 为 macOS 上的 Claude Desktop、Claude Code、双账号辅助进�
 2. 仅在本机检查目标节点的类型和依赖。禁止输出订阅链接、认证字段、原始配置、真实账号或公网地址。不要执行来自订阅的未知脚本。
 3. 区分网页与桌面端。按域名识别浏览器流量，禁止把整个浏览器进程送入 Claude 专线。确认辅助程序真实路径，尤其是安装在非标准目录的副本。不要把通用 node、python、WebKit 进程当成 Claude。
 
-## 生成候选
+## 仅生成基础分流候选
 
 复制 [增强脚本](assets/claude-guard.js) 到私有临时目录，只编辑副本顶部 options。对原始规则的副本运行 main(config)，在其他规则生成完成后执行。更改选项必须从原始配置重新生成。
 
