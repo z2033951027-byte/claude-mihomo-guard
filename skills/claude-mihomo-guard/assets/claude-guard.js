@@ -1,0 +1,70 @@
+// Clash Verge Rev • Edit this local copy only. Empty target blocks Claude.
+// Use one existing fixed proxy name, or a verified loopback HTTP CONNECT relay.
+const options = { target: "", anonymous: false, geo: false };
+
+function main(config) {
+  const rules = config.rules;
+  if (!Array.isArray(rules) || !rules.length || rules.some(r => typeof r !== "string"))
+    throw Error("Expected a populated Mihomo rules array");
+  if (config.mode && String(config.mode).toLowerCase() !== "rule")
+    throw Error("Use rule mode in a separate candidate profile");
+  if (config["find-process-mode"] === "off") throw Error("Process lookup disabled");
+
+  const name = options.target;
+  const matches = (config.proxies || []).filter(p => p.name === name);
+  const proxy = matches.length === 1 && matches[0];
+  const conflict = (config["proxy-groups"] || []).some(g => g.name === name);
+  const relay = proxy && proxy.type === "http" && proxy.server === "127.0.0.1";
+  const fixed = proxy && ["ss","trojan","vmess","vless","hysteria2","tuic","anytls"].includes(proxy.type);
+  const safe = (relay || fixed) && !conflict && !proxy["dialer-proxy"] &&
+    typeof name === "string" && name.trim() === name && name.length &&
+    !/[,\r\n]/.test(name) && !/^(direct|reject.*|pass|global|compatible)$/i.test(name);
+  const target = safe ? name : "REJECT";
+
+  const selectors = [
+    "PROCESS-PATH-REGEX,(?i)^(/Applications/Claude[.]app/|/Users/[^/]+/(Applications/Claude[.]app/|Library/Application Support/(Claude(-3p)?|ClaudeTwin/[AB])/claude-code/)).+",
+    "PROCESS-NAME-REGEX,^(Claude|claude|Claude Helper( [(](GPU|Plugin|Renderer)[)])?|claude-ios-sim)$"
+  ];
+  for (const d of ["anthropic.com","claude.ai","claude.com","claude.dev","clau.de",
+    "claudemcpclient.com","claudemcpcontent.com","claudeusercontent.com",
+    "claudeassets.com","anthropicusercontent.com","claudefiles.com","claude.site"])
+    selectors.push("DOMAIN-SUFFIX," + d);
+  for (const d of ["anthropic.auth0.com","anthropic.com.cdn.cloudflare.net",
+    "servd-anthropic-website.b-cdn.net","anthropic-com.ghost.io"])
+    selectors.push("DOMAIN," + d);
+  if (options.geo) selectors.push("GEOSITE,anthropic","IP-ASN,399358");
+  selectors.push("IP-CIDR,160.79.104.0/21","IP-CIDR6,2607:6bc0::/32");
+
+  function protect(s) {
+    const end = s.startsWith("IP-") ? ",no-resolve" : "";
+    const allowed = relay ? "(NETWORK,TCP),(DST-PORT,443)" : "(NETWORK,TCP)";
+    const block = s + ",REJECT" + end;
+    if (!safe) return [block];
+    return ["AND,(" + allowed + ",(" + s + end + "))," + target, block];
+  }
+  const prefix = [];
+  for (const s of selectors) prefix.push(...protect(s));
+  const out = rules.slice();
+  if (options.anonymous) {
+    const n = out.length;
+    const anon = "(IN-TYPE,TUN/HTTP/HTTPS/SOCKS),(PROCESS-PATH-REGEX,^$),(PROCESS-NAME-REGEX,^$)";
+    const late = protect("AND,(" + anon + ")");
+    const early = protect("AND,(" + anon + ",(GEOSITE,geolocation-!cn))");
+    function removeBefore(index, list) {
+      if (index >= list.length && list.every((r,i) => out[index-list.length+i] === r))
+        out.splice(index-list.length, list.length);
+    }
+    removeBefore(n-1, late);
+    removeBefore(out.length-3, early);
+    const i = out.length-3;
+    if (i < 0 || !/^GEOSITE,geolocation-!cn,[^,]+$/.test(out[i]) ||
+        out[i+1] !== "GEOIP,CN,DIRECT" || !/^MATCH,[^,]+$/.test(out[i+2]) ||
+        out.slice(0,i).some(r => /^MATCH,/i.test(r)))
+      throw Error("Unsupported anonymous fallback order");
+    out.splice(i+2,0,...late);
+    out.splice(i,0,...early);
+  }
+  if (!prefix.every((r,i) => out[i] === r)) out.unshift(...prefix);
+  config.rules = out;
+  return config;
+}
