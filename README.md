@@ -4,6 +4,12 @@
 
 **默认阻断命中的 Claude 流量。** 安装技能不会启用规则。脚本生效后，只有选好合适的出口才能联网。仓库不提供节点、订阅或个人配置。
 
+## 国内直连和单站自动回退
+
+完整模式可选 [国内网页配置与验收](skills/claude-mihomo-guard/references/domestic.md)。传入 `--web` 后，国内网页优先直连，连接失败时只为该主机和端口尝试指定代理。支持 .cn、GeoSite CN 及自选域名，合并重复后缀，保留其他 TCP 端口直连。Claude 保护和微信 UDP 规则优先。不会重发已提交的业务数据。
+
+默认关闭。需要本机分类库、国内地址清单、固定代理和独立的本机转发器。端口由使用者选择，认证口令在本机生成。不要公开生成文件。网站自身报错、验证码和已建立连接中断无法靠此功能修复。
+
 ## 完整模式的十项保护
 
 [完整模式部署和逐项验收](skills/claude-mihomo-guard/references/full.md) · [基础安装、开关与回退](skills/claude-mihomo-guard/references/setup.md) · [私有配置生成器](skills/claude-mihomo-guard/scripts/build.py)
@@ -70,8 +76,9 @@ python3 tests/loopback.py "/Applications/Clash Verge.app/Contents/MacOS/verge-mi
 python3 -B tests/guard.py "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo"
 python3 -B tests/guard.py "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo" --full
 python3 -B tests/full.py "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo" "/path/to/geo-data"
+python3 -B tests/domestic.py "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo" "/path/to/geo-data"
 ~~~
 
-最后一条需本机 geosite.dat、Country.mmdb、ASN.mmdb 和 geoip.dat。隔离内核关闭 TUN，读取真实规则顺序，模拟 TUN 状态和 LuLu 条目。独立守卫测试使用真实本机内核、临时 TLS 证书和模拟上游，分别验证出口匹配、地址不符与上游离线。PF 使用系统解析器检查语法，开关逻辑用模拟命令测试。没有加载系统规则或验证真实重启与发包。
+最后两条需本机 geosite.dat、Country.mmdb、ASN.mmdb 和 geoip.dat。隔离内核关闭 TUN，读取真实规则顺序，模拟 TUN 状态和 LuLu 条目。独立守卫测试使用真实本机内核、临时 TLS 证书和模拟上游，分别验证出口匹配、地址不符与上游离线。PF 使用系统解析器检查语法，开关逻辑用模拟命令测试。没有加载系统规则或验证真实重启与发包。
 
 [技能工作流](skills/claude-mihomo-guard/SKILL.md) · [Mihomo 规则文档](https://wiki.metacubex.one/config/rules/) · [Claude Code 网络文档](https://code.claude.com/docs/en/network-config) · [社区域名参考](https://github.com/v2fly/domain-list-community/blob/master/data/anthropic) · [分类数据](https://github.com/MetaCubeX/meta-rules-dat)

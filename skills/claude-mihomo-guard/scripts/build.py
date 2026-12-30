@@ -87,9 +87,30 @@ def job(label, args, **kwargs):
     return plistlib.dumps(dict(Label=label, ProgramArguments=args, RunAtLoad=True, **kwargs))
 
 
+def web_settings(path, reserved):
+    data = json.loads(path.read_text())
+    require(isinstance(data, dict) and set(data) == {"target","controller","port","direct","proxy","domains"})
+    ports = [data[k] for k in ("port","direct","proxy")]
+    require(all(type(i) is int and 1024 <= i <= 65535 and i not in reserved for i in ports))
+    require(len(set(ports)) == 3 and Path(data["controller"]).is_absolute())
+    require(isinstance(data["target"], str) and re.fullmatch(r"[^,()\x00-\x1f]+",data["target"]))
+    require(isinstance(data["domains"],list))
+    domains = {"cn"}
+    for name in data["domains"]:
+        require(isinstance(name,str) and len(name)<=253)
+        name = name.lower()
+        require(re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",name))
+        require(not (name=="wechat.com" or name.endswith(".wechat.com")))
+        domains.add(name)
+    data["domains"] = sorted(d for d in domains if not any(d.endswith("."+x) for x in domains))
+    return dict(data,front=os.urandom(32).hex(),back=os.urandom(32).hex())
+
+
 def build(a):
     os.umask(0o077)
     require(not a.full or a.tun)
+    require(not a.web or (a.full and a.cn))
+    web = web_settings(a.web, (a.listen,a.inner,a.voice_port)) if a.web else None
     if a.full:
         require(bool(a.voice_uid) == bool(a.voice_port))
     if a.voice_port is not None:
@@ -103,6 +124,7 @@ def build(a):
     require(re.fullmatch(r"/[a-zA-Z0-9_./~-]*",policy["path"]))
     require(isinstance(policy["ip"], str) and public(ip.ip_address(policy["ip"])))
     cn = networks(a.cn.read_text().splitlines()) if a.cn else []
+    require(not web or cn)
     require(a.listen != a.inner and all(1024 <= i <= 65535 for i in (a.listen,a.inner)))
     core = a.core.resolve(strict=True)
     require(core.is_file() and os.access(core, os.X_OK))
@@ -122,7 +144,14 @@ def build(a):
         policy["doh"] = True
         template = (HERE.parent/"assets/claude-guard.js").read_text()
         options = dict(target="",guardPort=a.listen,anonymous=True,geo=True,full=True,device=a.tun,voicePort=a.voice_port or 0)
-        js, changes = re.subn(r"^const options = .*?;$","const options = "+json.dumps(options)+";",
+        if web:
+            options["web"] = {k:v for k,v in web.items() if k != "controller"}
+            shutil.copyfile(HERE/"web_retry.py",folder/"web_retry.py")
+            (folder/"web.json").write_text(json.dumps({k:v for k,v in web.items() if k not in ("domains","target")}))
+            (folder/"web.plist").write_bytes(job(LABEL+".web",
+                [sys.executable,"-I",str(folder/"web_retry.py"),str(folder/"web.json")],
+                KeepAlive=True,ThrottleInterval=5))
+        js, changes = re.subn(r"^const options = .*?;$",lambda _: "const options = "+json.dumps(options)+";",
                               template,flags=re.M)
         require(changes == 1)
         (folder/"full.js").write_text(js)
@@ -148,6 +177,7 @@ if __name__ == "__main__":
     for key in ("node","out","core","verify"):
         p.add_argument("--"+key, required=True, type=Path)
     p.add_argument("--full", action="store_true")
+    p.add_argument("--web", type=Path)
     p.add_argument("--cn", type=Path)
     p.add_argument("--tun", default="")
     p.add_argument("--voice-port", type=int)

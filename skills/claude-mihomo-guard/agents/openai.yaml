@@ -1,4 +1,4 @@
 interface:
   display_name: "Claude 分流守卫"
-  short_description: "生成 Claude 十项保护候选，核验双账号、LuLu、分流、守卫与 PF"
+  short_description: "生成 Claude 双账号保护候选，可选国内直连、自动回退和规则去重"
   default_prompt: "使用 $claude-mihomo-guard 生成 Claude 分流候选，检查失效回退，先不改现网。"

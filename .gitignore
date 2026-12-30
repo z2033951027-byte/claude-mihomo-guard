@@ -15,3 +15,6 @@
 !skills/claude-mihomo-guard/scripts/launch.py
 !skills/claude-mihomo-guard/references/full.md
 !tests/full.py
+!skills/claude-mihomo-guard/scripts/web_retry.py
+!skills/claude-mihomo-guard/references/domestic.md
+!tests/domestic.py

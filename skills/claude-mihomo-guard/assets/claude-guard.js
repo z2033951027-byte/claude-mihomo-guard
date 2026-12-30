@@ -105,6 +105,75 @@ function main(config) {
     out.splice(i,0,...early);
   }
   if (!prefix.every((r,i) => out[i] === r)) out.unshift(...prefix);
+  if (options.web) {
+    if (!options.full || !safe) throw Error("Web retry requires the full guard");
+    domestic(config,out,selectors,options.web);
+  }
   config.rules = out;
   return config;
+}
+
+// Only manage our own block just before anonymous dispatch. Preserve earlier exceptions.
+function domestic(config, out, selectors, web) {
+  const name = "GuardWeb", set = "guard-domestic";
+  const proxies = config.proxies || [], groups = config["proxy-groups"] || [];
+  const exits = proxies.filter(p => p.name === web.target);
+  if (exits.length !== 1 || !["ss","trojan","vmess","vless","hysteria2","tuic","anytls"].includes(exits[0].type) ||
+      exits[0]["dialer-proxy"] || !web.target.trim() || web.target !== web.target.trim() ||
+      /^(direct|reject.*|pass|global|compatible|guardweb|claudeguard|guardvoice)$/i.test(web.target) ||
+      groups.some(p => [name,web.target].includes(p.name)))
+    throw Error("Choose a unique fixed web exit");
+  const ports = [web.port,web.direct,web.proxy];
+  const listeners = config.listeners || [];
+  const used = ["port","mixed-port","socks-port","redir-port","tproxy-port"].map(k => Number(config[k]));
+  if (ports.some(port => used.includes(port))) throw Error("Web listener conflict");
+  const sites = web.domains.map(d => "DOMAIN-SUFFIX,"+d).concat("GEOSITE,cn");
+  const eligible = "(NOT,((DOMAIN-SUFFIX,wechat.com))),(RULE-SET,"+set+")";
+  const match = "AND,((NETWORK,TCP),(DST-PORT,80/443/8443),"+eligible+")";
+  const block = [match+","+name,"AND,((NETWORK,TCP),"+eligible+"),DIRECT"];
+  const at = out.length-7;
+  const replay = block.every((r,i) => out[at-block.length+i] === r);
+  const add = (obj,key,value) => {
+    if (Object.prototype.hasOwnProperty.call(obj,key)) {
+      if (!replay || JSON.stringify(obj[key]) !== JSON.stringify(value)) throw Error("Web resource conflict");
+    } else obj[key] = value;
+  };
+  function append(items, item) {
+    const same = items.filter(p => p.name === item.name);
+    if (!same.length) items.push(item);
+    else if (!replay || same.length !== 1 || JSON.stringify(same[0]) !== JSON.stringify(item))
+      throw Error("Web name conflict");
+  }
+  const providers = config["rule-providers"] || {};
+  add(providers,set,{type:"inline",behavior:"classical",payload:sites});
+  config["rule-providers"] = providers;
+  const local = "127.0.0.1";
+  append(proxies,{name,type:"http",server:local,port:web.port,username:"web",password:web.front});
+  const sub = config["sub-rules"] || {};
+  const deny = selectors.map(s => s+",REJECT"+(s.startsWith("IP-") ? ",no-resolve" : ""));
+  if (listeners.some(l => ports.includes(Number(l.port)) &&
+      !(replay && ["cn-web-direct","cn-web-proxy"].includes(l.name))))
+    throw Error("Web port already in use");
+  for (const path of ["direct","proxy"]) {
+    const lane = "cn-web-"+path;
+    append(listeners,{name:lane,type:"http",listen:local,port:web[path],rule:lane,
+      users:[{username:"web",password:web.back}]});
+    add(sub,lane,deny.concat(match+","+(path==="direct" ? "DIRECT" : web.target),"MATCH,REJECT"));
+  }
+  config.listeners = listeners;
+  config["sub-rules"] = sub;
+  if (!replay) {
+    if (out.some(r => r.includes(","+name) || r.includes("RULE-SET,"+set)))
+      throw Error("Stale web rules");
+    // Only absorb an adjacent run of equivalent DIRECT rules. Never cross an exception.
+    let start = at;
+    while (start > 0) {
+      const rule = out[start-1];
+      const suffix = /^DOMAIN-SUFFIX,([a-z0-9.-]+),DIRECT$/.exec(rule);
+      if (rule !== "GEOSITE,cn,DIRECT" && !(suffix &&
+          web.domains.some(d => suffix[1] === d || suffix[1].endsWith("."+d)))) break;
+      start--;
+    }
+    out.splice(start,at-start,...block);
+  }
 }
